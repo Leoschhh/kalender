@@ -4,34 +4,33 @@
 <title>Trading Kalender</title>
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon192.png"><meta name="theme-color" content="#000000">
 <style>
-@font-face{font-family:Gaegu;font-weight:400;src:url(font400.woff2)}
-@font-face{font-family:Gaegu;font-weight:700;src:url(font700.woff2)}
 :root{--bg:#161617;--bar:#000;--head:#323235;--line:#48484a;--tx:#fff;--mu:#8e8e93;--red:#f0261a;--green:#4cc97e}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;background:var(--bg);color:var(--tx);font-family:Gaegu,"Comic Sans MS",cursive}
+html,body{height:100%;background:var(--bg);color:var(--tx);font-family:system-ui,Roboto,sans-serif}
 button,input,textarea{font:inherit;color:inherit;background:none;border:0}
 button{cursor:pointer}
 #app{height:100%;display:flex;flex-direction:column;max-width:640px;margin:auto}
 header{background:var(--bar);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:6px}
-h1{font-size:23px;flex:1;white-space:nowrap}
+h1{font-size:21px;flex:1;white-space:nowrap}
 header button{font-size:28px;width:30px;line-height:1}
 #sum{font-size:16px;font-weight:700}
 #note{background:#5a3b00;padding:6px 12px;font-size:17px}
 .wd{display:grid;grid-template-columns:28px repeat(7,1fr);background:var(--head);text-align:center;font-size:19px;padding:4px 0;font-weight:700}
 .so{color:var(--red)}
 main{flex:1;overflow-y:auto;position:relative;min-height:0}
-.month{height:100%;display:flex;flex-direction:column;position:relative;z-index:1}
-.wk{flex:1;display:grid;grid-template-columns:28px repeat(7,minmax(0,1fr));border-bottom:1px solid var(--line);min-height:78px}
+#wrap{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+main.scroll{scroll-snap-type:y proximity;overscroll-behavior:contain}
+.wk{height:var(--row);scroll-snap-align:start;overflow:hidden;display:grid;grid-template-columns:28px repeat(7,minmax(0,1fr));border-bottom:1px solid var(--line)}
 .kw{color:var(--mu);font-size:16px;text-align:center;padding-top:7px}
 .d{display:flex;flex-direction:column;align-items:stretch;gap:3px;padding:3px 1px;border:3px solid transparent;overflow:hidden;font-weight:700}
 .d.out{opacity:.55}
 .d.sel{border-color:#aaa}
-.n{font-size:21px;width:30px;height:30px;line-height:30px;align-self:center;border-radius:50%;text-align:center}
+.n{font-size:17px;width:30px;height:30px;line-height:30px;align-self:center;border-radius:50%;text-align:center}
 .today .n{background:var(--mu)}
 .tag{color:#000;background:var(--green);border-radius:2px;font-size:clamp(11px,3vw,18px);text-align:left;padding:2px 1px;white-space:nowrap;overflow:hidden}
 .tag.neg{background:var(--red)}
 .tag.img::after{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#000;margin-left:3px;vertical-align:middle}
-#big{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:150px;font-weight:700;opacity:.09;pointer-events:none}
+#big{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;font-size:150px;font-weight:700;opacity:.09;pointer-events:none}
 .day{border-bottom:1px solid var(--line);padding:10px 14px}
 .day h2{font-size:22px;display:flex;justify-content:space-between}
 .card{display:block;width:100%;text-align:left;margin-top:8px}
@@ -63,7 +62,7 @@ form{background:#222225;width:100%;max-width:640px;max-height:90%;overflow:auto;
 <header><h1 id="title"></h1><span id="sum"></span><button id="prev" aria-label="Zurück">‹</button><button id="next" aria-label="Weiter">›</button><button id="gear" aria-label="Backup">⚙</button></header>
 <div id="note" hidden></div>
 <div class="wd" id="wd"><span></span><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span class="so">So</span></div>
-<main id="main"></main>
+<div id="wrap"><main id="main"></main><div id="big"></div></div>
 <nav>
 <button id="today"><i>↶</i>Heute</button><button data-v="m"><i>▦</i>Monat</button><button data-v="w"><i>▥</i>Woche</button><button data-v="t"><i>◫</i>Tag</button><button id="add" aria-label="Neuer Eintrag">+</button>
 </nav></div>
@@ -96,41 +95,57 @@ const kw=d=>{const t=addD(monday(d),3);return 1+Math.floor(Math.round((t-new Dat
 const fmt=p=>p.toLocaleString('de-DE',{maximumFractionDigits:2})+'%';
 const signed=p=>(p>0?'+':p<0?'−':'')+fmt(Math.abs(p));
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
-let sel=new Date(), view='m', trades={}, col=null, assets=null, edit=null;
+let base=null, jump=null, pos=0, rowH=90, shown=new Date(), sel=new Date(), view='m', trades={}, col=null, assets=null, edit=null;
 const urls={};
 const src=id=>urls[id]||'';
 const on=date=>Object.values(trades).filter(t=>t.date===date).sort((a,b)=>a.created-b.created);
 const tag=t=>el('span','tag'+(t.pct<0?' neg':'')+(t.images.length?' img':''),fmt(Math.abs(t.pct)));
 function thumb(id){const i=el('img');i.src=src(id);i.alt='Trade-Bild';i.loading='lazy';i.onclick=e=>{e.stopPropagation();$('viewImg').src=i.src;$('view').hidden=false};return i}
-function render(){
-  const main=$('main');main.textContent='';
-  const y=sel.getFullYear(),m=sel.getMonth();
+const first=d=>new Date(d.getFullYear(),d.getMonth(),1);
+const weeksFrom=d=>Math.round((monday(d)-base)/6048e5);
+const mkey=d=>d.getFullYear()*12+d.getMonth();
+function header(){
+  const d=view==='m'?shown:sel,y=d.getFullYear(),m=d.getMonth();
   $('title').textContent=view==='t'?sel.getDate()+'. '+M[m]:view==='w'?'KW '+kw(sel)+' · '+y:M[m]+' '+y;
-  const from=view==='m'?iso(new Date(y,m,1)):view==='w'?iso(monday(sel)):iso(sel);
+  const from=view==='m'?iso(first(d)):view==='w'?iso(monday(sel)):iso(sel);
   const to=view==='m'?iso(new Date(y,m+1,0)):view==='w'?iso(addD(monday(sel),6)):iso(sel);
   const list=Object.values(trades).filter(t=>t.date>=from&&t.date<=to);
   const s=Math.round(list.reduce((a,t)=>a+t.pct,0)*100)/100;
   $('sum').textContent=list.length?'Σ '+signed(s):'';
   $('sum').style.color=s<0?'var(--red)':'var(--green)';
+  $('big').textContent=view==='m'?m+1:'';
+  if(view==='m')$('main').querySelectorAll('.d').forEach(c=>c.classList.toggle('out',+c.dataset.m!==mkey(shown)));
+}
+// Monat der mittleren sichtbaren Woche
+const visibleMonth=()=>first(addD(base,Math.floor((pos+$('main').clientHeight/2)/rowH)*7+3));
+function render(){
+  const main=$('main');
   $('wd').hidden=view!=='m';
   document.querySelectorAll('[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
+  main.textContent='';
+  main.classList.toggle('scroll',view==='m');
   if(view==='m'){
-    const big=el('div','',m+1);big.id='big';main.append(big);
-    const grid=el('div','month');main.append(grid);
-    const first=new Date(y,m,1),start=monday(first);
-    const weeks=Math.ceil(((first.getDay()+6)%7+new Date(y,m+1,0).getDate())/7);
-    for(let w=0;w<weeks;w++){
-      const row=el('div','wk');row.append(el('div','kw',kw(addD(start,w*7))));
+    if(!base&&!jump)jump=first(sel);
+    if(jump&&(!base||weeksFrom(jump)<20||weeksFrom(jump)>190))base=addD(monday(jump),-7*104);
+    rowH=Math.max(78,Math.floor(main.clientHeight/5));
+    main.style.setProperty('--row',rowH+'px');
+    const by={};Object.values(trades).sort((a,b)=>a.created-b.created).forEach(t=>(by[t.date]=by[t.date]||[]).push(t));
+    const now=iso(new Date()),chosen=iso(sel),all=document.createDocumentFragment();
+    for(let w=0;w<210;w++){
+      const row=el('div','wk');row.append(el('div','kw',kw(addD(base,w*7))));
       for(let i=0;i<7;i++){
-        const d=addD(start,w*7+i),k=iso(d);
-        const c=el('button','d'+(d.getMonth()!==m?' out':'')+(k===iso(new Date())?' today':'')+(k===iso(sel)?' sel':''));
+        const d=addD(base,w*7+i),k=iso(d);
+        const c=el('button','d'+(k===now?' today':'')+(k===chosen?' sel':''));c.dataset.m=mkey(d);
         c.append(el('span','n'+(i===6?' so':''),d.getDate()));
-        on(k).forEach(t=>c.append(tag(t)));
+        (by[k]||[]).forEach(t=>c.append(tag(t)));
         c.onclick=()=>{if(k===iso(sel)){view='t'}sel=d;render()};
         row.append(c);
       }
-      grid.append(row);
+      all.append(row);
     }
+    main.append(all);
+    if(jump){pos=weeksFrom(jump)*rowH;shown=first(jump);jump=null}
+    main.scrollTop=pos;
   }else{
     const n=view==='w'?7:1,start=view==='w'?monday(sel):sel;
     for(let i=0;i<n;i++){
@@ -149,6 +164,7 @@ function render(){
       main.append(box);
     }
   }
+  header();
 }
 function setSign(neg){edit.neg=neg;$('bPos').classList.toggle('on',!neg);$('bNeg').classList.toggle('on',neg)}
 function thumbs(){
@@ -158,7 +174,7 @@ function thumbs(){
 }
 function open(t){
   edit={id:t?t.id:'t'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),created:t?t.created:Date.now(),isNew:!t,images:t?[...t.images]:[],added:[],old:t?t.images:[],busy:false};
-  $('fDate').value=t?t.date:iso(sel);$('fPct').value=t?String(Math.abs(t.pct)).replace('.',','):'';$('fNote').value=t?t.note:'';
+  $('fDate').value=t?t.date:iso(view==='m'&&mkey(sel)!==mkey(shown)?shown:sel);$('fPct').value=t?String(Math.abs(t.pct)).replace('.',','):'';$('fNote').value=t?t.note:'';
   $('bDel').hidden=!t;$('bDel').textContent='Löschen';$('bSave').disabled=false;$('pick').hidden=!assets;$('fMsg').textContent='';
   setSign(!!t&&t.pct<0);thumbs();$('sheet').hidden=false;
 }
@@ -186,7 +202,7 @@ $('form').onsubmit=async e=>{
   catch(err){cur.busy=false;$('bSave').disabled=false;$('fMsg').textContent='Nicht gespeichert: '+err.message;return}
   trades[cur.id]={id:cur.id,...data};
   drop([...cur.old,...cur.added].filter(i=>!data.images.includes(i)));
-  const [y,m,d]=data.date.split('-').map(Number);sel=new Date(y,m-1,d);close();render();
+  const [y,m,d]=data.date.split('-').map(Number);sel=new Date(y,m-1,d);if(view==='m'&&mkey(sel)!==mkey(shown))jump=first(sel);close();render();
 };
 $('bCancel').onclick=()=>{drop(edit.added);close()};
 $('bDel').onclick=async()=>{
@@ -197,9 +213,23 @@ $('bDel').onclick=async()=>{
 $('bPos').onclick=()=>setSign(false);$('bNeg').onclick=()=>setSign(true);
 $('view').onclick=()=>$('view').hidden=true;
 $('add').onclick=()=>open(null);
-$('today').onclick=()=>{sel=new Date();render()};
-document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;render()});
-function step(n){sel=view==='m'?new Date(sel.getFullYear(),sel.getMonth()+n,1):addD(sel,view==='w'?7*n:n);render()}
+$('today').onclick=()=>{sel=new Date();jump=first(sel);render()};
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{
+  if(view==='m'&&b.dataset.v!=='m'&&mkey(sel)!==mkey(shown))sel=shown;
+  if(view!=='m'&&b.dataset.v==='m')jump=first(sel);
+  view=b.dataset.v;render()});
+function step(n){
+  if(view==='m'){jump=new Date(shown.getFullYear(),shown.getMonth()+n,1);sel=jump}else sel=addD(sel,view==='w'?7*n:n);
+  render()}
+$('main').addEventListener('scroll',()=>{
+  if(view!=='m'||!base)return;
+  const main=$('main');pos=main.scrollTop;
+  const end=main.scrollHeight-main.clientHeight;
+  if(pos<rowH*4||pos>end-rowH*4){ // am Rand: Zeitraum verschieben
+    const shift=pos<rowH*4?-52:52;base=addD(base,shift*7);pos-=shift*rowH;render();return}
+  const m=visibleMonth();if(mkey(m)!==mkey(shown)){shown=m;header()}
+},{passive:true});
+addEventListener('resize',()=>{if(view==='m'&&base){const w=Math.round(pos/rowH);rowH=Math.max(78,Math.floor($('main').clientHeight/5));pos=w*rowH;render()}});
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
 let sx=0,sy=0;
 $('main').addEventListener('touchstart',e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
